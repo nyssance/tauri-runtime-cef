@@ -509,6 +509,8 @@ pub struct Cef {
   sandbox: SandboxPolicy,
   downgrade: DowngradePolicy,
   settings_callback: Option<Box<SettingsCallback>>,
+  #[cfg(windows)]
+  transparent_windows: &'static [&'static str],
   window_event_handler: Option<Arc<NativeWindowEventHandler>>,
 }
 
@@ -555,6 +557,15 @@ impl fmt::Debug for Cef {
 }
 
 impl Cef {
+  /// Reserve these standalone transparent windows for per-pixel composition.
+  /// Existing application-managed offscreen views keep their own renderer.
+  #[cfg(windows)]
+  #[must_use]
+  pub fn transparent_windows(mut self, labels: &'static [&'static str]) -> Self {
+    self.transparent_windows = labels;
+    self
+  }
+
   /// Observes native input, resize and redraw events without replacing Tauri's handling.
   ///
   /// Runs before Tauri handles the event. Offscreen embedders forward input, focus and IME
@@ -1285,6 +1296,8 @@ pub(crate) struct RuntimeContext<T: UserEvent> {
   /// Whether [`Cef::devtools`] lets this application open DevTools at all. Combined with
   /// the per-webview `WebviewAttributes::devtools`, which can only narrow it further.
   pub(crate) devtools_allowed: bool,
+  #[cfg(windows)]
+  pub(crate) transparent_windows: &'static [&'static str],
   window_event_handler: Option<Arc<NativeWindowEventHandler>>,
 }
 
@@ -2414,6 +2427,14 @@ impl<T: UserEvent> ApplicationHandler for WinitCefApp<T> {
       return;
     };
 
+    #[cfg(windows)]
+    if let Some(child) = appwindow.children.first()
+      && let Some(view) = &child.offscreen
+      && let Some(surface) = &view.transparent
+      && view.is_visible()
+    {
+      surface.dispatch(&child.host, &*appwindow.window, &event);
+    }
     match event {
       WinitWindowEvent::CloseRequested => self.request_window_close(window_id, event_loop),
 
@@ -3226,6 +3247,8 @@ impl<T: UserEvent> CefRuntime<T> {
       sandbox: sandbox_policy,
       downgrade: downgrade_policy,
       settings_callback,
+      #[cfg(windows)]
+      transparent_windows,
       window_event_handler,
       // Already applied, above, before the first CEF call.
       api_version: _,
@@ -3493,6 +3516,8 @@ impl<T: UserEvent> CefRuntime<T> {
       crate::platform::macos::MainThreadWake::new(move || slot.deliver_wake(&proxy))
     };
     let context = RuntimeContext {
+      #[cfg(windows)]
+      transparent_windows,
       window_event_handler,
       sender,
       #[cfg(not(target_os = "macos"))]
@@ -3625,6 +3650,10 @@ impl<T: UserEvent> CefRuntime<T> {
 
     if let Some(callback) = settings_callback {
       callback(&mut settings);
+    }
+    #[cfg(windows)]
+    if !transparent_windows.is_empty() {
+      settings.windowless_rendering_enabled = 1;
     }
     if cef::initialize(
       Some(args.as_main_args()),

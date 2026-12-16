@@ -26,6 +26,15 @@ use crate::{window::AppWindow, window_handle::SoftbufferWindowHandle};
 use super::icon::icon_to_hicon;
 
 impl AppWindow {
+  pub(crate) fn has_transparent_surface(&self) -> bool {
+    self.children.iter().any(|child| {
+      child
+        .offscreen
+        .as_ref()
+        .is_some_and(|view| view.transparent.is_some())
+    })
+  }
+
   pub(crate) fn cef_host_handle(&self) -> cef::sys::cef_window_handle_t {
     cef::sys::HWND(self.hwnd().0 as *mut _)
   }
@@ -110,7 +119,11 @@ impl AppWindow {
   /// the webview's window invalidates the area it covered, so painting on every
   /// redraw is what clears it.
   pub(crate) fn draw_background_surface(&mut self) {
-    if self.children.iter().any(|child| child.offscreen.is_some()) {
+    let view = self
+      .children
+      .iter()
+      .find_map(|child| child.offscreen.as_ref());
+    if view.is_some_and(|view| view.transparent.is_none()) {
       return;
     }
     let size = self.window.surface_size();
@@ -123,11 +136,14 @@ impl AppWindow {
       let Some(handle) = SoftbufferWindowHandle::new(self.window.as_ref()) else {
         return;
       };
-      let Ok(context) = softbuffer::Context::new(handle) else {
-        return;
-      };
-      let Ok(surface) = softbuffer::Surface::new(&context, handle) else {
-        return;
+      let surface = match softbuffer::Context::new(handle)
+        .and_then(|context| softbuffer::Surface::new(&context, handle))
+      {
+        Ok(surface) => surface,
+        Err(error) => {
+          log::error!("cannot create Windows background surface: {error}");
+          return;
+        }
       };
       self.background_surface = Some(surface);
     }
@@ -144,11 +160,23 @@ impl AppWindow {
       None => 0x00ff_ffff,
     };
 
-    if surface.resize(width, height).is_ok()
-      && let Ok(mut buffer) = surface.buffer_mut()
-    {
-      buffer.fill(color);
-      let _ = buffer.present();
+    let result = surface.resize(width, height).and_then(|()| {
+      let mut buffer = surface.buffer_mut()?;
+      if let Some(view) = view
+        && let Some(frame) = &view.transparent
+      {
+        if view.is_visible() {
+          frame.draw(&mut buffer, size.width, size.height);
+        } else {
+          buffer.fill(0);
+        }
+      } else {
+        buffer.fill(color);
+      }
+      buffer.present()
+    });
+    if let Err(error) = result {
+      log::error!("cannot present Windows background surface: {error}");
     }
   }
 

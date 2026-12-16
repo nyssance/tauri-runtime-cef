@@ -606,6 +606,28 @@ impl<T: UserEvent> WinitCefApp<T> {
     drag_drop_event_target: browser_client::DragDropEventTarget,
     pending: PendingWebview<T, CefRuntime<T>>,
   ) -> Result<()> {
+    #[cfg(windows)]
+    let (pending, transparent) = {
+      let mut pending = pending;
+      let attrs = &mut pending.runtime_specific_attributes;
+      let selected = crate::transparent::selected(
+        context.transparent_windows,
+        &appwindow.label,
+        &pending.label,
+        pending.webview_attributes.transparent,
+        attrs.offscreen.is_some() || attrs.surface_embed_parent.is_some() || attrs.browser_content,
+      );
+      if appwindow.has_transparent_surface() || (selected && !appwindow.children.is_empty()) {
+        return Err(Error::CreateWebview(
+          "a transparent surface requires a dedicated window".into(),
+        ));
+      }
+      let surface = selected.then(|| {
+        attrs.offscreen = Some(crate::transparent::renderer(&appwindow.window));
+        Arc::default()
+      });
+      (pending, surface)
+    };
     // Windows/macOS use the native window/view; Linux uses the GTK content-area
     // X11 host so CEF children cannot cover GTK UI like menus.
     let offscreen = pending
@@ -623,6 +645,8 @@ impl<T: UserEvent> WinitCefApp<T> {
           })
           .to_logical::<f64, f64>(scale);
         crate::OffscreenView {
+          #[cfg(windows)]
+          transparent,
           window: Arc::downgrade(&appwindow.window),
           bounds: Arc::new(Mutex::new(Rect {
             position: bounds.position.into(),
@@ -892,6 +916,14 @@ impl<T: UserEvent> WinitCefApp<T> {
       info
     };
     let mut settings = browser_settings_from_webview_attributes(&pending.webview_attributes);
+    #[cfg(windows)]
+    if offscreen
+      .as_ref()
+      .is_some_and(|view| view.transparent.is_some())
+    {
+      // Avoid CEF's 30 Hz OSR default on animated windows and during scrolling.
+      settings.windowless_frame_rate = 60;
+    }
     // Applied last so an application can override what the runtime mapped.
     if let Some(callback) = &pending
       .runtime_specific_attributes
@@ -1148,6 +1180,12 @@ impl<T: UserEvent> WinitCefApp<T> {
 
     if !self.state.windows.contains_key(&target_window_id) {
       return Err(Error::WindowNotFound);
+    }
+    #[cfg(windows)]
+    if self.state.windows[&target_window_id].has_transparent_surface() {
+      return Err(Error::CreateWebview(
+        "cannot reparent into a transparent surface".into(),
+      ));
     }
 
     let Some(mut child) = self

@@ -64,6 +64,8 @@ impl Offscreen {
 /// Live layout of one offscreen webview, shared with its render handler.
 #[derive(Clone)]
 pub struct OffscreenView {
+  #[cfg(windows)]
+  pub(crate) transparent: Option<Arc<crate::transparent::Surface>>,
   /// Weak, so a render handler CEF still holds does not keep a closed window alive.
   pub(crate) window: Weak<dyn winit::window::Window>,
   pub(crate) bounds: Arc<Mutex<Rect>>,

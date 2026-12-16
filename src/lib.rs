@@ -35,6 +35,8 @@ mod offscreen;
 pub use offscreen::{CursorHandler, Offscreen, OffscreenView};
 mod platform;
 mod popup;
+#[cfg(windows)]
+mod transparent;
 pub use popup::{SurfacePopup, SurfacePopupClosed, SurfacePopupEvent, SurfacePopupHandler};
 mod runtime;
 // `SandboxPolicy` itself is public API and lives in `runtime`; this module holds the
