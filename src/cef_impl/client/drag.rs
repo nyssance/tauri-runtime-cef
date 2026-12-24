@@ -265,6 +265,33 @@ mod tests {
   }
 
   #[test]
+  fn leaving_clears_native_paths_before_a_late_drop() {
+    let state = Arc::new(Mutex::new(DragDropState {
+      paths: Some(vec![PathBuf::from("cancelled.txt")]),
+      native_entered: true,
+      entered: false,
+    }));
+    let dispatch = |kind: &str| {
+      event_from_script_event(
+        &state,
+        DragDropScriptEvent {
+          kind: kind.into(),
+          x: 200.0,
+          y: 100.0,
+        },
+      )
+    };
+
+    assert!(matches!(
+      dispatch("enter"),
+      Some(DragDropEvent::Enter { .. })
+    ));
+    assert!(matches!(dispatch("leave"), Some(DragDropEvent::Leave)));
+    assert!(state.lock().unwrap().paths.is_none());
+    assert!(dispatch("drop").is_none());
+  }
+
+  #[test]
   fn a_drop_without_native_file_data_is_ignored() {
     let state = Arc::new(Mutex::new(DragDropState::default()));
     assert!(
