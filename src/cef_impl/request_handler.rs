@@ -325,7 +325,14 @@ wrap_with_args! {
       // building (and cloning the context + state into) a handler that CEF calls
       // for every subresource/fetch/XHR the page makes.
       if !self.drag_drop_handler_enabled {
-        return None;
+        // CEF asks a resource request handler what to do with a navigation that no
+        // scheme handler took, and drops the navigation when there is none.
+        let external = _is_navigation != 0
+          && _request.is_some_and(|request| {
+            let url = CefString::from(&request.url()).to_string();
+            Url::parse(&url).is_ok_and(|url| !matches!(url.scheme(), "http" | "https"))
+          });
+        return external.then(ExternalProtocolHandler::new);
       }
 
       Some(WebDragDropResourceRequestHandler::build(
@@ -338,6 +345,32 @@ wrap_with_args! {
           drag_drop_state: self.drag_drop_state.clone(),
         },
       ))
+    }
+  }
+}
+
+/// Hands a navigation that nothing in the browser handles (`mailto:`, an application's own
+/// link scheme) to Chromium's external protocol handling, which applies its own policy: the
+/// blocked schemes, the user gesture requirement and the confirmation it shows before the
+/// operating system opens the link.
+pub(crate) fn allow_external_protocol(allow_os_execution: Option<&mut ::std::os::raw::c_int>) {
+  if let Some(allow) = allow_os_execution {
+    *allow = 1;
+  }
+}
+
+wrap_resource_request_handler! {
+  pub(crate) struct ExternalProtocolHandler;
+
+  impl ResourceRequestHandler {
+    fn on_protocol_execution(
+      &self,
+      _browser: Option<&mut Browser>,
+      _frame: Option<&mut Frame>,
+      _request: Option<&mut Request>,
+      allow_os_execution: Option<&mut ::std::os::raw::c_int>,
+    ) {
+      allow_external_protocol(allow_os_execution);
     }
   }
 }

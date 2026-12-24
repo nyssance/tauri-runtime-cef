@@ -328,5 +328,15 @@ wrap_with_args! {
 
       sys::cef_return_value_t::RV_CONTINUE.into()
     }
+
+    fn on_protocol_execution(
+      &self,
+      _browser: Option<&mut Browser>,
+      _frame: Option<&mut Frame>,
+      _request: Option<&mut Request>,
+      allow_os_execution: Option<&mut ::std::os::raw::c_int>,
+    ) {
+      crate::cef_impl::request_handler::allow_external_protocol(allow_os_execution);
+    }
   }
 }
